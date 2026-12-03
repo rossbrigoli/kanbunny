@@ -1419,6 +1419,29 @@ column[data-column="done"] .column-header::before {
 
 /* ── Card Comments (K-28) ─────────────────────── */
 .comments-count { color: #888; font-weight: normal; font-size: 0.85em; }
+/* Comments block inside the card dialog: same rhythm as the other form fields (K-27) */
+#commentsSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#newComment {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  background: var(--surface);
+  border: 2px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.875rem;
+  outline: none;
+  transition: border-color 0.15s;
+  box-sizing: border-box;
+}
+#newComment:focus { border-color: var(--accent); }
+#addCommentBtn { align-self: flex-end; }
 .comments-list {
   max-height: 220px;
   overflow-y: auto;

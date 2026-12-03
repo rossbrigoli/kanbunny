@@ -457,6 +457,36 @@ function handleDragEnd(e) {
   dragGhost = null;
 }
 
+/**
+ * Compute the insertion target within a column body for a pointer at clientY.
+ * Uses the same above/below (midY) semantics as the drop indicator.
+ * Returns { beforeCardId } — the card to insert above, or null for end of column.
+ * Excludes the dragged card and the drag placeholder from hit-testing.
+ */
+function computeDropTarget(columnBody, clientY, draggedId) {
+  const cardEls = [...columnBody.querySelectorAll('.card:not(.drag-placeholder)')]
+    .filter((el) => el.dataset.id !== draggedId);
+  for (const el of cardEls) {
+    const rect = el.getBoundingClientRect();
+    if (clientY < rect.top + rect.height / 2) {
+      return { beforeCardId: el.dataset.id };
+    }
+  }
+  return { beforeCardId: null }; // end of column
+}
+
+/** Insert a card into a column array before `beforeCardId` (or at end when null). */
+function insertInColumn(colArr, card, beforeCardId) {
+  if (beforeCardId) {
+    const idx = colArr.findIndex((c) => c.id === beforeCardId);
+    if (idx !== -1) {
+      colArr.splice(idx, 0, card);
+      return;
+    }
+  }
+  colArr.push(card);
+}
+
 function handleDragOver(e) {
   e.preventDefault();
   e.dataTransfer.dropEffect = 'move';
@@ -499,6 +529,9 @@ function handleDragOver(e) {
       indicator.style.transform = 'scaleX(1)';
     });
   }
+  // Single source of truth for where the drop will land (K-27):
+  // computed with the same midY semantics as the indicator above.
+  columnBody.__dropTarget = computeDropTarget(columnBody, e.clientY, dragCardId);
 }
 
 /** Find a card by ID across all columns. */
@@ -534,32 +567,31 @@ async function handleDrop(e, targetColumn) {
   
   if (!dragCardId) return;
 
-  const droppedOn = e.target.closest('.card:not(.drag-placeholder)');
-  let afterCardId = null;
-  if (droppedOn && droppedOn.dataset.id !== dragCardId) {
-    afterCardId = droppedOn.dataset.id;
-  }
+  // K-27: use the same insertion semantics as the drop indicator (midY),
+  // instead of always inserting after the hovered card. Falls back to a
+  // fresh computation if dragover never stored a target.
+  const dropTarget = columnBody.__dropTarget || computeDropTarget(columnBody, e.clientY, dragCardId);
+  const beforeCardId = dropTarget.beforeCardId;
 
   // --- Optimistic frontend update ---
   const card = findCard(dragCardId);
   if (!card) return;
   const sourceColumn = card.column;
+  let reorderChanged = true;
 
   if (sourceColumn !== targetColumn) {
-    // Cross-column: remove from source, append to target
+    // Cross-column: remove from source, insert at computed position in target
     cards[sourceColumn] = cards[sourceColumn].filter((c) => c.id !== dragCardId);
     card.column = targetColumn;
-    cards[targetColumn].push(card);
-  } else if (afterCardId) {
-    // Same-column reorder: move card to position after target
+    insertInColumn(cards[targetColumn], card, beforeCardId);
+  } else {
+    // Same-column reorder: compute new order locally; skip server call if unchanged
     const colCards = cards[targetColumn];
-    const afterIdx = colCards.findIndex((c) => c.id === afterCardId);
     const cardIdx = colCards.findIndex((c) => c.id === dragCardId);
-    if (afterIdx !== -1 && cardIdx !== -1) {
-      const [removed] = colCards.splice(cardIdx, 1);
-      const newIdx = cardIdx < afterIdx ? afterIdx : afterIdx + 1;
-      colCards.splice(newIdx, 0, removed);
-    }
+    if (cardIdx === -1) return;
+    const [removed] = colCards.splice(cardIdx, 1);
+    insertInColumn(colCards, removed, beforeCardId);
+    reorderChanged = colCards.findIndex((c) => c.id === dragCardId) !== cardIdx;
   }
   renderCards(true); // Enable FLIP animation
   updateCardSnapshot();
@@ -593,15 +625,22 @@ async function handleDrop(e, targetColumn) {
         method: 'PATCH',
         body: JSON.stringify({ column: targetColumn }),
       });
+      // Position within the target column (PATCH appends at end)
+      if (beforeCardId) {
+        await api(`/cards/${dragCardId}/move`, {
+          method: 'PUT',
+          body: JSON.stringify({ beforeCardId }),
+        });
+      }
       // Recompute priorities for all columns on this board
       await api(`/boards/${currentBoardId}/cards/priority/recompute`, {
         method: 'POST',
         body: JSON.stringify({}),
       }).catch(() => {});
-    } else if (afterCardId) {
+    } else if (reorderChanged) {
       await api(`/cards/${dragCardId}/move`, {
         method: 'PUT',
-        body: JSON.stringify({ afterCardId }),
+        body: JSON.stringify({ beforeCardId }),
       });
     }
   } catch (err) {
@@ -784,26 +823,28 @@ function onMobileDragEnd(e) {
                 method: 'PATCH',
                 body: JSON.stringify({ column: targetColumn }),
               });
+              // Position within the target column (PATCH appends at end) (K-27)
+              await api(`/cards/${mobileDragCardId}/move`, {
+                method: 'PUT',
+                body: insertAfter
+                  ? JSON.stringify({ afterCardId: targetCard.dataset.id })
+                  : JSON.stringify({ beforeCardId: targetCard.dataset.id }),
+              });
               await api(`/boards/${currentBoardId}/cards/priority/recompute`, {
                 method: 'POST',
                 body: JSON.stringify({}),
               }).catch(() => {});
+            } else if (insertAfter) {
+              await api(`/cards/${mobileDragCardId}/move`, {
+                method: 'PUT',
+                body: JSON.stringify({ afterCardId: targetCard.dataset.id }),
+              });
             } else {
-              const afterCardId = insertAfter ? targetCard.dataset.id : null;
-              if (!afterCardId) {
-                const prev = targetCard.previousElementSibling;
-                if (prev && prev.classList.contains('card')) {
-                  await api(`/cards/${mobileDragCardId}/move`, {
-                    method: 'PUT',
-                    body: JSON.stringify({ afterCardId: prev.dataset.id }),
-                  });
-                }
-              } else {
-                await api(`/cards/${mobileDragCardId}/move`, {
-                  method: 'PUT',
-                  body: JSON.stringify({ afterCardId }),
-                });
-              }
+              // Insert before the target card — works for top of column too (K-27)
+              await api(`/cards/${mobileDragCardId}/move`, {
+                method: 'PUT',
+                body: JSON.stringify({ beforeCardId: targetCard.dataset.id }),
+              });
             }
           } catch (err) {
             await loadCards();
@@ -979,7 +1020,7 @@ function openEditCard(id) {
   $('#cardAssignee').value = card.assignee || '';
   $('#cardPriority').value = card.priority != null ? card.priority : '';
   $('#deleteCardBtn').style.display = 'block';
-  $('#commentsSection').style.display = 'block';
+  $('#commentsSection').style.display = 'flex';
   loadComments(card.id);
   $('#dependenciesSection').style.display = 'block';
   loadDependencies(card.id);

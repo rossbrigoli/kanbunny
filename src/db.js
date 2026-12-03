@@ -1006,11 +1006,14 @@ async function recomputePrioritiesTx(tx, boardId) {
   }
 }
 
-async function reorderCard(cardId, afterCardId) {
+async function reorderCard(cardId, afterCardId, beforeCardId) {
   const card = await getCard(cardId);
   const after = afterCardId ? await getCard(afterCardId) : null;
+  const before = beforeCardId ? await getCard(beforeCardId) : null;
 
   if (!card || (after && after.board_id !== card.board_id)) return false;
+  if (beforeCardId && !before) return false; // unknown beforeCardId: reject, do not silently append
+  if (before && (before.board_id !== card.board_id || beforeCardId === cardId)) return false;
 
   const result = await withTransaction(async (tx) => {
     await lockBoardForWrite(tx, card.board_id);
@@ -1020,7 +1023,15 @@ async function reorderCard(cardId, afterCardId) {
     );
     const cardsInCol = rows.map((r) => ({ id: r.id, position: r.position }));
 
-    if (after) {
+    if (before) {
+      // Move card to position immediately before "before" card (supports top of column)
+      const cardIdx = cardsInCol.findIndex((c) => c.id === cardId);
+      if (cardIdx === -1) return false; // card not in column
+      const [removed] = cardsInCol.splice(cardIdx, 1);
+      const beforeIdx = cardsInCol.findIndex((c) => c.id === beforeCardId);
+      if (beforeIdx === -1) return false; // before card not in same column
+      cardsInCol.splice(beforeIdx, 0, removed);
+    } else if (after) {
       // Move card to position after "after" card
       const afterIdx = cardsInCol.findIndex((c) => c.id === afterCardId);
       if (afterIdx === -1) return false; // after card not in same column

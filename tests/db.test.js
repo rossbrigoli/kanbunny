@@ -108,6 +108,33 @@ describe('Database Layer (Postgres)', () => {
     assert.deepStrictEqual(cards.map((x) => x.priority), [1, 2, 3], 'priority recomputed after reorder');
   });
 
+  it('reorder with beforeCardId inserts above target, including top of column (K-27)', async () => {
+    const board = await db.createBoard('ReorderBefore Board');
+    const a = await db.createCard(board.id, 'A', '', 'todo');
+    const b = await db.createCard(board.id, 'B', '', 'todo');
+    const c = await db.createCard(board.id, 'C', '', 'todo');
+
+    // Move C before B → A, C, B
+    assert.strictEqual(await db.reorderCard(c.id, null, b.id), true);
+    let cards = await db.listCards(board.id, { column: 'todo' });
+    assert.deepStrictEqual(cards.map((x) => x.title), ['A', 'C', 'B']);
+
+    // Move B before A → B, A, C (top of column)
+    assert.strictEqual(await db.reorderCard(b.id, null, a.id), true);
+    cards = await db.listCards(board.id, { column: 'todo' });
+    assert.deepStrictEqual(cards.map((x) => x.title), ['B', 'A', 'C']);
+    assert.deepStrictEqual(cards.map((x) => x.position), [0, 1, 2]);
+    assert.deepStrictEqual(cards.map((x) => x.priority), [1, 2, 3], 'priority recomputed after before-insert');
+
+    // Reject: before self
+    assert.strictEqual(await db.reorderCard(a.id, null, a.id), false);
+    // Reject: before card in another column
+    const doneCard = await db.createCard(board.id, 'D', '', 'done');
+    assert.strictEqual(await db.reorderCard(a.id, null, doneCard.id), false);
+    // Reject: unknown before id
+    assert.strictEqual(await db.reorderCard(a.id, null, 'missing-id'), false);
+  });
+
   it('cross-column move appends at end and recomputes priority', async () => {
     const board = await db.createBoard('CrossCol Board');
     const a = await db.createCard(board.id, 'A', '', 'todo');

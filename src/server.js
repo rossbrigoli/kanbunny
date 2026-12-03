@@ -262,8 +262,8 @@ app.delete('/api/cards/:id/dependencies/:dependsOnCardId', auth.requireCardAcces
 });
 
 app.put('/api/cards/:id/move', auth.requireCardAccess, async (req, res) => {
-  const { afterCardId } = req.body;
-  const moved = await db.reorderCard(req.params.id, afterCardId);
+  const { afterCardId, beforeCardId } = req.body;
+  const moved = await db.reorderCard(req.params.id, afterCardId, beforeCardId);
   if (!moved) return res.status(400).json({ error: 'Could not move card' });
   res.json(await db.getCard(req.params.id));
 });
